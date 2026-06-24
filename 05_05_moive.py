@@ -240,6 +240,20 @@ st.markdown(
     div[data-testid="stCheckbox"] span {
         color: #242428 !important;
     }
+    div[data-testid="stRadio"] label,
+    div[data-testid="stRadio"] p,
+    div[data-testid="stRadio"] span,
+    div[data-testid="stRadio"] div[role="radiogroup"] * {
+        color: #242428 !important;
+        -webkit-text-fill-color: #242428 !important;
+    }
+    div[data-testid="stRadio"] div[role="radiogroup"] label {
+        background: transparent !important;
+    }
+    div[data-testid="stRadio"] svg {
+        color: #ff4b4b !important;
+        fill: #ff4b4b !important;
+    }
     div[data-testid="stMarkdownContainer"] h2,
     div[data-testid="stMarkdownContainer"] h3 {
         color: #242428;

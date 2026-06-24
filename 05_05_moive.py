@@ -101,6 +101,11 @@ st.markdown(
     [data-testid="stSidebar"] * {
         color: #242428;
     }
+    [data-testid="stSidebar"] label,
+    [data-testid="stSidebar"] p,
+    [data-testid="stSidebar"] span {
+        color: #242428 !important;
+    }
     .hero {
         padding: 2.1rem 2.3rem;
         border: 1px solid #f4dce5;
@@ -191,6 +196,21 @@ st.markdown(
     div[data-testid="stTextArea"] textarea,
     div[data-testid="stTextArea"] textarea::placeholder {
         color: #4d4d55 !important;
+        -webkit-text-fill-color: #4d4d55 !important;
+    }
+    div[data-baseweb="select"] svg,
+    div[data-baseweb="tag"] svg {
+        color: #242428 !important;
+        fill: #242428 !important;
+    }
+    div[data-baseweb="select"] [aria-selected="true"],
+    div[data-baseweb="select"] [role="option"],
+    div[data-baseweb="menu"] [role="option"] {
+        background: #ffffff !important;
+        color: #242428 !important;
+    }
+    div[data-baseweb="select"] [aria-selected="true"] {
+        background: #f1f2f5 !important;
     }
     div[data-baseweb="tag"] {
         background: #ffeef4 !important;
@@ -207,9 +227,18 @@ st.markdown(
     }
     li[role="option"] {
         color: #242428 !important;
+        background: #ffffff !important;
     }
     li[role="option"]:hover {
         background: #fff0f5 !important;
+    }
+    div[data-testid="stSlider"] * {
+        color: #242428 !important;
+    }
+    div[data-testid="stCheckbox"] label,
+    div[data-testid="stCheckbox"] p,
+    div[data-testid="stCheckbox"] span {
+        color: #242428 !important;
     }
     div[data-testid="stMarkdownContainer"] h2,
     div[data-testid="stMarkdownContainer"] h3 {

@@ -1,13 +1,12 @@
-from dotenv import load_dotenv
-import streamlit as st
+import os
 
-from crewai import Agent, Crew, Process, Task
-from crewai_tools import SerperDevTool
+import requests
+import streamlit as st
+from dotenv import load_dotenv
+from openai import OpenAI
 
 
 load_dotenv()
-
-search_tool = SerperDevTool()
 
 if "movie_result" not in st.session_state:
     st.session_state.movie_result = ""
@@ -15,55 +14,58 @@ if "followup_result" not in st.session_state:
     st.session_state.followup_result = ""
 
 
-def create_agents():
-    curator_agent = Agent(
-        role="총괄 영화 큐레이터",
-        goal="사용자 취향과 시청 조건을 종합해 만족도 높은 최종 영화 추천 목록을 작성한다.",
-        backstory="""
-        12년 경력의 영화 프로그래머이자 OTT 큐레이터입니다.
-        장르적 재미, 작품성, 대중성, 시청 맥락을 함께 고려해 추천합니다.
-        """,
-        allow_delegation=True,
-        llm="gpt-5.4-mini",
-        verbose=True,
+def get_secret(name):
+    return st.secrets.get(name, os.getenv(name, ""))
+
+
+def search_movie_trends(query):
+    serper_api_key = get_secret("SERPER_API_KEY")
+    if not serper_api_key:
+        return "SERPER_API_KEY가 없어 실시간 검색 없이 추천합니다."
+
+    try:
+        response = requests.post(
+            "https://google.serper.dev/search",
+            headers={"X-API-KEY": serper_api_key, "Content-Type": "application/json"},
+            json={"q": query, "num": 5, "gl": "kr", "hl": "ko"},
+            timeout=12,
+        )
+        response.raise_for_status()
+        items = response.json().get("organic", [])
+        if not items:
+            return "검색 결과가 없습니다."
+        return "\n".join(
+            f"- {item.get('title', '')}: {item.get('snippet', '')}"
+            for item in items
+        )
+    except Exception as exc:
+        return f"검색 중 오류가 발생해 실시간 검색 없이 추천합니다. 오류: {exc}"
+
+
+def ask_openai(prompt):
+    openai_api_key = get_secret("OPENAI_API_KEY")
+    if not openai_api_key:
+        raise RuntimeError(
+            "OPENAI_API_KEY가 설정되어 있지 않습니다. Streamlit Cloud의 Secrets에 추가해 주세요."
+        )
+
+    client = OpenAI(api_key=openai_api_key)
+    response = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[
+            {
+                "role": "system",
+                "content": (
+                    "당신은 왓챠피디아 감성의 영화 큐레이터입니다. "
+                    "스포일러 없이 한국어 Markdown으로 간결하고 보기 좋게 추천하세요. "
+                    "앱에 없는 버튼이나 다음 단계가 있는 것처럼 말하지 마세요."
+                ),
+            },
+            {"role": "user", "content": prompt},
+        ],
+        temperature=0.8,
     )
-
-    trend_agent = Agent(
-        role="최신 영화 트렌드 리서처",
-        goal="최신 개봉작, OTT 공개작, 관객 반응과 평론 흐름을 조사해 후보작을 찾는다.",
-        backstory="""
-        영화 산업과 스트리밍 플랫폼 동향을 추적하는 리서처입니다.
-        검색 도구로 최신 정보를 확인하고 신뢰할 수 있는 추천 후보를 정리합니다.
-        """,
-        tools=[search_tool],
-        llm="gpt-5.4-mini",
-        verbose=True,
-    )
-
-    taste_agent = Agent(
-        role="취향 분석가",
-        goal="사용자의 기분, 선호 장르, 좋아했던 영화, 회피 요소를 분석해 추천 기준을 만든다.",
-        backstory="""
-        관객 취향 데이터를 분석하는 영화 추천 전문가입니다.
-        사용자가 왜 특정 영화를 좋아할지 설명할 수 있는 추천 근거를 만듭니다.
-        """,
-        llm="gpt-5.4-mini",
-        verbose=True,
-    )
-
-    return curator_agent, trend_agent, taste_agent
-
-
-def run_movie_crew(task):
-    curator_agent, trend_agent, taste_agent = create_agents()
-    crew = Crew(
-        agents=[trend_agent, taste_agent],
-        tasks=[task],
-        process=Process.hierarchical,
-        manager_agent=curator_agent,
-        verbose=True,
-    )
-    return str(crew.kickoff())
+    return response.choices[0].message.content
 
 
 st.set_page_config(
@@ -87,9 +89,7 @@ st.markdown(
         padding-bottom: 3rem;
         max-width: 1180px;
     }
-    [data-testid="stHeader"] {
-        display: none;
-    }
+    [data-testid="stHeader"],
     [data-testid="stToolbar"] {
         display: none;
     }
@@ -137,7 +137,8 @@ st.markdown(
         font-size: 0.88rem;
         font-weight: 700;
     }
-    .metric-card {
+    .metric-card,
+    .followup-card {
         padding: 1.15rem 1.25rem;
         border-radius: 16px;
         background: #ffffff;
@@ -154,14 +155,6 @@ st.markdown(
     .metric-card span {
         color: #242428;
         font-size: 1rem;
-    }
-    .followup-card {
-        margin-top: 1rem;
-        padding: 1.2rem 1.3rem;
-        border-radius: 16px;
-        background: #ffffff;
-        border: 1px solid #f3d9e2;
-        box-shadow: 0 14px 38px rgba(255, 47, 110, 0.08);
     }
     .stButton > button {
         border-radius: 999px;
@@ -184,17 +177,13 @@ st.markdown(
         color: #ff2f6e;
         font-weight: 700;
     }
-    div[data-testid="stTextArea"] textarea,
-    div[data-testid="stSelectbox"] div,
-    div[data-testid="stMultiSelect"] div {
-        border-radius: 12px;
-    }
     div[data-baseweb="select"] > div,
     div[data-baseweb="base-input"],
     div[data-testid="stTextArea"] textarea {
         background: #ffffff !important;
         border: 1px solid #eee8ed !important;
         color: #242428 !important;
+        border-radius: 12px !important;
         box-shadow: 0 8px 24px rgba(20, 20, 20, 0.04);
     }
     div[data-baseweb="select"] span,
@@ -222,9 +211,6 @@ st.markdown(
     li[role="option"]:hover {
         background: #fff0f5 !important;
     }
-    .stSlider [data-baseweb="slider"] div {
-        color: #242428;
-    }
     div[data-testid="stMarkdownContainer"] h2,
     div[data-testid="stMarkdownContainer"] h3 {
         color: #242428;
@@ -239,7 +225,7 @@ st.markdown(
     <div class="hero">
         <h1>🎬 AI 영화 추천 시스템</h1>
         <p>
-            오늘의 기분, 좋아하는 장르, 시청 환경을 바탕으로 CrewAI 에이전트들이
+            오늘의 기분, 좋아하는 장르, 시청 환경을 바탕으로
             최신 트렌드와 작품 정보를 조합해 맞춤형 영화 리스트를 만들어줍니다.
         </p>
         <div class="chip-row">
@@ -321,6 +307,10 @@ with col2:
         height=110,
     )
 
+selected_genres = ", ".join(genres) if genres else "장르 제한 없음"
+selected_platforms = ", ".join(platforms) if platforms else "플랫폼 제한 없음"
+recent_focus = "최신 개봉작과 최근 화제작 우선" if include_recent else "시대와 무관하게 완성도 중심"
+
 col_a, col_b, col_c = st.columns(3)
 with col_a:
     st.markdown(
@@ -329,58 +319,50 @@ with col_a:
     )
 with col_b:
     st.markdown(
-        f'<div class="metric-card"><strong>장르</strong><span>{", ".join(genres) if genres else "상관없음"}</span></div>',
+        f'<div class="metric-card"><strong>장르</strong><span>{selected_genres}</span></div>',
         unsafe_allow_html=True,
     )
 with col_c:
     st.markdown(
-        f'<div class="metric-card"><strong>플랫폼</strong><span>{", ".join(platforms) if platforms else "상관없음"}</span></div>',
+        f'<div class="metric-card"><strong>플랫폼</strong><span>{selected_platforms}</span></div>',
         unsafe_allow_html=True,
     )
 
 st.write("")
 
 if st.button("내 취향에 맞는 영화 추천받기", type="primary", use_container_width=True):
-    selected_genres = ", ".join(genres) if genres else "장르 제한 없음"
-    selected_platforms = ", ".join(platforms) if platforms else "플랫폼 제한 없음"
-    recent_focus = "최신 개봉작과 최근 화제작을 우선 반영" if include_recent else "시대와 무관하게 완성도 중심 추천"
-
-    recommendation_task = Task(
-        description=f"""
-        아래 조건에 맞춰 한국어로 영화 추천 목록을 작성하세요.
-
-        사용자 조건:
-        - 오늘의 분위기: {mood}
-        - 선호 장르: {selected_genres}
-        - 시청 가능 플랫폼: {selected_platforms}
-        - 관람 등급: {age_rating}
-        - 추천 개수: {recommendation_count}개
-        - 추천 방향: {recent_focus}
-        - 좋아했던 영화: {favorite_movies or "입력 없음"}
-        - 피하고 싶은 요소: {avoid_movies or "입력 없음"}
-
-        작성 요구사항:
-        1. 스포일러 없이 추천한다.
-        2. 각 영화마다 제목, 장르, 추천 이유, 어울리는 관람 상황을 포함한다.
-        3. 가능하면 시청 가능한 플랫폼 또는 극장 관람 여부를 함께 적는다.
-        4. 사용자가 피하고 싶은 요소와 맞지 않는 작품은 제외하거나 주의 문구를 쓴다.
-        5. 마지막에 "오늘의 원픽" 1편과 그 이유를 따로 정리한다.
-        6. "원하시면", "다음 단계", "더 추천"처럼 앱에 없는 기능을 안내하지 않는다.
-        7. 보기 좋게 Markdown 형식으로 작성한다.
-        """,
-        expected_output=f"""
-        {recommendation_count}개의 영화 추천 목록, 각 영화별 추천 이유,
-        플랫폼 정보, 관람 상황, 주의할 점, 오늘의 원픽을 포함한 한국어 Markdown 결과.
-        """,
+    search_context = search_movie_trends(
+        f"2026 한국 최신 영화 OTT 추천 {selected_genres} {selected_platforms}"
     )
+    prompt = f"""
+    아래 조건에 맞춰 영화 {recommendation_count}편을 추천해 주세요.
+
+    사용자 조건:
+    - 오늘의 분위기: {mood}
+    - 선호 장르: {selected_genres}
+    - 시청 가능 플랫폼: {selected_platforms}
+    - 관람 등급: {age_rating}
+    - 추천 방향: {recent_focus}
+    - 좋아했던 영화: {favorite_movies or "입력 없음"}
+    - 피하고 싶은 요소: {avoid_movies or "입력 없음"}
+
+    참고할 최신 검색 정보:
+    {search_context}
+
+    작성 형식:
+    1. 영화별로 제목, 장르, 추천 이유, 보기 좋은 상황, 플랫폼 정보를 적어 주세요.
+    2. 피하고 싶은 요소가 있을 경우 주의 문구를 짧게 적어 주세요.
+    3. 마지막에 "오늘의 원픽" 1편을 골라 주세요.
+    4. 스포일러는 쓰지 마세요.
+    """
 
     try:
-        with st.spinner("영화 큐레이터 에이전트들이 취향을 분석하고 작품을 찾는 중입니다..."):
-            st.session_state.movie_result = run_movie_crew(recommendation_task)
+        with st.spinner("취향을 분석하고 작품을 고르는 중입니다..."):
+            st.session_state.movie_result = ask_openai(prompt)
             st.session_state.followup_result = ""
         st.success("영화 추천이 완성되었습니다!")
-    except Exception as e:
-        st.error(f"추천 생성 중 오류가 발생했습니다: {e}")
+    except Exception as exc:
+        st.error(str(exc))
 
 if st.session_state.movie_result:
     st.markdown("## 추천 결과")
@@ -413,12 +395,10 @@ if st.session_state.movie_result:
             "가족과 보기 좋은 영화만 다시 골라줘",
             "직접 입력할게",
         ],
-        horizontal=False,
     )
 
     followup_request = st.text_area(
         "추가 요청",
-        value="" if quick_action != "직접 입력할게" else "",
         placeholder="예: 너무 어두운 영화는 빼고, 주말 밤에 보기 좋은 영화 5편만 다시 추천해줘",
         height=100,
     )
@@ -430,31 +410,22 @@ if st.session_state.movie_result:
         if not followup_request.strip():
             st.warning("추가 요청을 입력하거나 빠른 요청을 선택해 주세요.")
         else:
-            followup_task = Task(
-                description=f"""
-                아래 기존 추천 결과를 참고해 사용자의 추가 요청을 처리하세요.
+            prompt = f"""
+            기존 추천 결과:
+            {st.session_state.movie_result}
 
-                기존 추천 결과:
-                {st.session_state.movie_result}
+            추가 요청:
+            {followup_request}
 
-                추가 요청:
-                {followup_request}
-
-                작성 요구사항:
-                1. 기존 결과를 그대로 반복하지 말고 추가 요청에 맞게 다시 정리한다.
-                2. 영화 제목, 추천 이유, 플랫폼 또는 관람 상황을 포함한다.
-                3. 스포일러 없이 한국어 Markdown으로 작성한다.
-                4. "원하시면", "다음 단계"처럼 실제 UI와 무관한 마무리 문장을 쓰지 않는다.
-                """,
-                expected_output="추가 요청에 맞춰 재정리된 한국어 영화 추천 결과",
-            )
-
+            기존 결과를 그대로 반복하지 말고, 추가 요청에 맞춰 영화 추천을 다시 정리해 주세요.
+            영화 제목, 추천 이유, 플랫폼 또는 관람 상황을 포함하고 스포일러는 쓰지 마세요.
+            """
             try:
                 with st.spinner("추가 요청을 반영해 다시 큐레이션하는 중입니다..."):
-                    st.session_state.followup_result = run_movie_crew(followup_task)
+                    st.session_state.followup_result = ask_openai(prompt)
                 st.success("다음 단계 결과가 완성되었습니다!")
-            except Exception as e:
-                st.error(f"추가 요청 처리 중 오류가 발생했습니다: {e}")
+            except Exception as exc:
+                st.error(str(exc))
 
 if st.session_state.followup_result:
     st.markdown("## 다음 단계 결과")
